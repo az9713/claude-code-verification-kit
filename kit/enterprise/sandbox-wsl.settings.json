@@ -1,0 +1,9 @@
+{
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "filesystem": { "denyRead": ["~/.aws/credentials", "~/.ssh"] },
+    "network": { "allowedDomains": ["pypi.org", "files.pythonhosted.org", "github.com"] }
+  }
+}

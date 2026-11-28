@@ -1,0 +1,46 @@
+"""PreToolUse commit gate. Was this exact code verified by tools/verify.py?
+Mode: env VERIFY_GATE_MODE = off | observe (default) | enforce.
+observe: log what enforce would block. enforce: block, but
+  - allow a commit whose message contains "Unverified: <reason>",
+  - allow the third attempt in a session, so that Claude cannot get stuck."""
+import json
+import os
+import re
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+from verify import STAMP, tree_hash  # noqa: E402
+
+
+def main():
+    event = json.load(sys.stdin)
+    command = event.get("tool_input", {}).get("command", "")
+    mode = os.environ.get("VERIFY_GATE_MODE", "observe")
+    if mode == "off" or not re.search(r"\bgit\b.*\bcommit\b", command):
+        return
+    try:
+        verified = json.loads(STAMP.read_text())["tree"] == tree_hash()
+    except (OSError, ValueError, KeyError):
+        verified = False
+    how = "verify.py" if verified else "none"
+    with open(ROOT / ".claude" / "gate.log", "a", encoding="utf-8") as log:   # query this for "none"
+        log.write(json.dumps({"time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                              "mode": mode, "verified": how, "would_block": not verified}) + "\n")
+    if verified or mode != "enforce" or "Unverified:" in command:
+        return
+    counter = ROOT / ".claude" / f".gate-{event.get('session_id', 'x')}"
+    blocks = int(counter.read_text()) if counter.exists() else 0
+    if blocks >= 2:
+        return
+    counter.write_text(str(blocks + 1))
+    print(json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse", "permissionDecision": "deny",
+        "permissionDecisionReason": "This code state is not verified. Run `python tools/verify.py`, then commit. "
+                                    "If verification is not possible, add 'Unverified: <reason>' to the message."}}))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,10 @@
+[
+  {"id": 1, "title": "Pasta Carbonara", "ingredients": ["spaghetti", "egg", "pancetta"]},
+  {"id": 2, "title": "Green Curry", "ingredients": ["coconut milk", "basil", "chicken"]},
+  {"id": 3, "title": "Pasta Arrabbiata", "ingredients": ["penne", "tomato", "chilli"]},
+  {"id": 4, "title": "Miso Soup", "ingredients": ["miso", "tofu", "scallion"]},
+  {"id": 5, "title": "Pasta al Limone", "ingredients": ["linguine", "lemon", "parmesan"]},
+  {"id": 6, "title": "Shakshuka", "ingredients": ["egg", "tomato", "cumin"]},
+  {"id": 7, "title": "Greek Salad", "ingredients": ["cucumber", "feta", "olive"]},
+  {"id": 8, "title": "Banana Bread", "ingredients": ["banana", "flour", "butter"]}
+]

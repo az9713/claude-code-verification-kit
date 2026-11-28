@@ -1,0 +1,6 @@
+[
+  {"id": "old-data-loads", "trigger": "^(data/|app/server\\.py)", "check": "Does a recipe file from the previous version still load? A new field must be optional.", "source": "example"},
+  {"id": "ack-after-write", "trigger": "^app/server\\.py", "check": "Is every write on disk before the server replies 201? Run python tools/chaos.py.", "source": "tools/sabotage.py mutant 'ack before write'"},
+  {"id": "unicode-query", "trigger": "^app/(search\\.py|index\\.html)", "check": "Do accents, emoji and sharp-s queries behave the same in the browser and in search()?", "source": "example"},
+  {"id": "stale-reply", "trigger": "^app/index\\.html", "check": "Can a slow older reply overwrite a newer list?", "source": "example"}
+]

@@ -1,0 +1,77 @@
+{
+  "permissions": {
+    "disableBypassPermissionsMode": "disable",
+    "allow": [
+      "Bash(python tools/verify.py)",
+      "PowerShell(python tools/verify.py)",
+      "Bash(python tools/sabotage.py)",
+      "PowerShell(python tools/sabotage.py)",
+      "Bash(python tools/chaos.py *)",
+      "PowerShell(python tools/chaos.py *)"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Edit(/tests/**)",
+      "Edit(/tools/**)",
+      "Edit(/eval/items.jsonl)",
+      "Edit(/migration/old_prompt.py)",
+      "Edit(/REVIEW.md)",
+      "Edit(/.claude/settings.json)",
+      "Edit(/.claude/hooks/**)"
+    ],
+    "ask": [
+      "Edit(/data/**)",
+      "Edit(/.claude/skills/**)",
+      "Bash(git push *)",
+      "PowerShell(git push *)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/guard.py"],
+            "timeout": 30,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "python",
+            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/commit_gate.py"],
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/stop_check.py"],
+            "timeout": 180
+          }
+        ]
+      }
+    ],
+    "ConfigChange": [
+      {
+        "matcher": "project_settings|local_settings",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/config_change.py"],
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

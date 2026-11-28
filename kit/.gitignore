@@ -1,0 +1,11 @@
+.env
+.env.*
+__pycache__/
+.claude/.verified.json
+.claude/.gate-*
+.claude/.rounds-*
+.claude/gate.log
+.claude/evidence.png
+.claude/settings.local.json
+data/*.tmp
+eval/results/

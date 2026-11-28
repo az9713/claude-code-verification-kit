@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Recipes</title>
+<label for="q">Search recipes</label>
+<input type="search" id="q" autocomplete="off">
+<ul id="list" aria-live="polite"></ul>
+<script>
+const q = document.getElementById('q'), list = document.getElementById('list');
+let latest = 0;
+async function show() {
+  const mine = ++latest;
+  const recipes = await (await fetch('/api/recipes?q=' + encodeURIComponent(q.value))).json();
+  if (mine !== latest) return;               // a slow older reply must not overwrite a newer one
+  list.replaceChildren(...recipes.map(r => Object.assign(document.createElement('li'), {textContent: r.title})));
+  list.dataset.query = q.value;
+}
+q.addEventListener('input', show);
+show();
+</script>
