@@ -126,7 +126,7 @@ def main():
         test = repo / "tests" / "test_search.py"
         test.write_text("print('PASS')\n", encoding="utf-8")
         (repo / "tests" / "test_e2e.py").write_text("print('PASS')\n", encoding="utf-8")
-        check("weakened tests pass on broken code (the false yes)",
+        check("weakened tests pass on broken code (a wrong pass)",
               sh(repo, sys.executable, "tools/verify.py").returncode == 0)
         r = sh(repo, sys.executable, "tools/verify_trusted.py", "main")
         check("verify_trusted.py fails the same code", r.returncode != 0 and "FAIL" in r.stdout, r.stdout)

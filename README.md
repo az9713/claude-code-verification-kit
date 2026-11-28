@@ -1,7 +1,7 @@
-# Claude Code verification kit: "The False Yes"
+# Claude Code Verification: Best Practices
 
-A "false yes" is a check that passes wrong work. This repository holds one article about how to
-prevent it in Claude Code, and a starter kit with the tests, hooks, skills and settings.
+A check can pass work that is wrong. This repository holds one article about how to
+prevent that in Claude Code, and a starter kit with the tests, hooks, skills and settings.
 
 This is not an official Anthropic project. Anthropic did not review or approve it.
 
@@ -10,7 +10,7 @@ This is not an official Anthropic project. Anthropic did not review or approve i
 **[Open the article](https://az9713.github.io/claude-code-verification-kit/best-practices-meta-article.html)**
 (GitHub Pages). GitHub cannot run an HTML page inside a README, so the image below links to the live page.
 
-[![First screen of the article "The False Yes"](assets/article.png)](https://az9713.github.io/claude-code-verification-kit/best-practices-meta-article.html)
+[![First screen of the article "Claude Code Verification: Best Practices"](assets/article.png)](https://az9713.github.io/claude-code-verification-kit/best-practices-meta-article.html)
 
 The article has 75 numbered practices: what each practice is, why you need it, and how to use it in
 Claude Code. [Section 12](https://az9713.github.io/claude-code-verification-kit/best-practices-meta-article.html#results)

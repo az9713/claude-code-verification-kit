@@ -1,4 +1,4 @@
-# Starter kit: checks that cannot easily say a false yes
+# Starter kit: checks that are hard to pass with wrong work
 
 A small recipe-search app plus the guards from [the article](https://az9713.github.io/claude-code-verification-kit/best-practices-meta-article.html).
 Use this folder as the root of its own git repository (branch `main`), so that `.claude/` applies.

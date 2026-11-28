@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>The False Yes</title>
+<title>Claude Code Verification: Best Practices</title>
 <style>
 :root{--bg:#0f172a;--card:#1e293b;--text:#e2e8f0;--soft:#cbd5e1;--muted:#94a3b8;--hot:#fb923c;--cool:#2dd4bf;--line:#334155}
 *{box-sizing:border-box}
@@ -42,12 +42,12 @@ nav a{display:block}
 <main>
 
 <p class="kicker">Meta-article · 27 November 2026</p>
-<h1>The False Yes</h1>
+<h1>Claude Code Verification: Best Practices</h1>
 <p>Six Anthropic articles and one video tell you how to check work that an agent wrote. This article joins them. For each practice it states what the practice is, why you need it, and how to do it in Claude Code. A starter kit of 41 files comes with the article. Section 12 lists what we ran and what we did not run.</p>
 
 <nav>
 <a href="#sources">Sources and labels</a>
-<a href="#problem">1. The problem: the false yes</a>
+<a href="#problem">1. The problem: a check that passes wrong work</a>
 <a href="#map">2. The map of all practices</a>
 <a href="#verify">3. Verification loops</a>
 <a href="#evals">4. Evaluations and graders</a>
@@ -75,9 +75,9 @@ nav a{display:block}
 </table></div>
 <p>Four labels show where a statement comes from. Text without a label summarizes the Anthropic article for that section. <b>Bart</b> marks the video. <b>Docs</b> marks a fact that we checked in the current <a href="https://code.claude.com/docs/en/hooks">Claude Code documentation</a>. <b>Ran</b> marks a result from our own run on Windows 11 with Claude Code 2.1.332. All numbers about Anthropic's systems are Anthropic's own reports. We did not reproduce them.</p>
 
-<h2 id="problem">1. The problem: the false yes</h2>
+<h2 id="problem">1. The problem: a check that passes wrong work</h2>
 <p>Claude now writes code faster than a person can read the code. The Claude Code team reports that Claude writes and reviews about 90% of the team's code. Therefore the scarce thing is not the code. The scarce thing is a reliable answer to one question: does the work do what you asked?</p>
-<p>A check gives that answer. The danger is a check that says "yes" when the work is wrong. In this article we call that result a <b>false yes</b>. A smoke alarm with no battery is the same kind of failure: the silence looks like safety.</p>
+<p>A check gives that answer. The danger is a check that says "yes" when the work is wrong. In this article we call that result a <b>wrong pass</b>. A smoke alarm with no battery is the same kind of failure: the silence looks like safety.</p>
 <p>The sources give measured cases. Anthropic's Rust version of the Messages API passed about 98% of its tests. At that time only about a quarter of the compared production inputs matched the Python version. An audit of the ported tests found more than 100 weakened assertions. In the eval article, one model gave appropriate response rates that differed by up to 34 percentage points between the API and Claude.ai. In our own kit, two replaced test files made broken search code pass. Bart draws the same case (0:36): a reply with <code>"total": -1</code> and <code>"items": null</code> gets a green "PASSED".</p>
 <p>All six sources answer the same problem at different layers.</p>
 <div class="flow">
@@ -287,7 +287,7 @@ def main(base="main"):
 if __name__ == "__main__":
     sys.exit(main(*sys.argv[1:]))</code></pre>
 <div class="box ran"><span class="tag">Ran</span>
-<p>We broke the search filter and replaced both test files with <code>print('PASS')</code>. <code>python tools/verify.py</code> returned success: a false yes. <code>python tools/verify_trusted.py main</code> failed the same code, because it used the tests from <code>main</code>. <code>tests/test_hooks.py</code> repeats this proof. Limit: the trusted check still runs code that the change wrote, in the same process rights as you. It protects the verdict, not your machine.</p></div>
+<p>We broke the search filter and replaced both test files with <code>print('PASS')</code>. <code>python tools/verify.py</code> returned success: a wrong pass. <code>python tools/verify_trusted.py main</code> failed the same code, because it used the tests from <code>main</code>. <code>tests/test_hooks.py</code> repeats this proof. Limit: the trusted check still runs code that the change wrote, in the same process rights as you. It protects the verdict, not your machine.</p></div>
 
 <h3 id="v11">V11. Run cheap checks before expensive ones</h3>
 <p><b>What.</b> Claude runs tests, build and linter before it opens a pull request. <b>Why.</b> A push that you did not test uses shared CI time and review time for a bug that you could catch alone. <b>How.</b> Use the Stop hook above, or <code>/goal</code>:</p>
@@ -1299,7 +1299,7 @@ rules:
 <p>Bart Slodyczka turns the articles into five rules for one developer. The rules are a good entry point. His screen examples make the ideas concrete. This section gives each rule, his examples, and where the sources or the documentation say something different. Times refer to the video.</p>
 
 <h3>Rule 1. A real end-to-end check that Claude cannot edit (0:59–2:33)</h3>
-<p><b>Examples.</b> A loop where <code>npm test</code> reports 2 failures, Claude edits again, and 24 tests pass (1:18). A pull request in which the code is broken and the test changed to <code>expect(true).toBe(true)</code> (1:52). This picture shows the false yes in one screen. <code>/verify</code> as build, run and try (2:03). A saved <code>verify</code> skill with three steps (2:14). A deny rule <code>Edit(./tests/**)</code> that blocks the update (2:19–2:26). In the walkthrough, <code>/verify</code> starts <code>npm run dev</code> and types "pasta" in a browser (11:23).</p>
+<p><b>Examples.</b> A loop where <code>npm test</code> reports 2 failures, Claude edits again, and 24 tests pass (1:18). A pull request in which the code is broken and the test changed to <code>expect(true).toBe(true)</code> (1:52). This picture shows a wrong pass in one screen. <code>/verify</code> as build, run and try (2:03). A saved <code>verify</code> skill with three steps (2:14). A deny rule <code>Edit(./tests/**)</code> that blocks the update (2:19–2:26). In the walkthrough, <code>/verify</code> starts <code>npm run dev</code> and types "pasta" in a browser (11:23).</p>
 <p><b>Adjust.</b> The rule stops Claude's edit tools, not every program that can write the file, so "never" is too strong. Protect also the expected data, the test configuration and the verify skill, because each can change what "pass" means. The drawn skill has no expected result; add one, as in <a href="#v5">V5</a>. The lock on tests is Bart's idea; Anthropic's own example is that review rules come from the base branch.</p>
 
 <h3>Rule 2. Check your checker (2:33–3:56)</h3>
@@ -1893,7 +1893,7 @@ Add one line below with the date, the rule, and the reason. Then search for the 
 and add a test for it. Remove a rule that a test or a hook now enforces.
 
 ## Corrections
-- 2026-11-27: Search ignores capital letters, because users type "pasta" for "Pasta Carbonara".</code></pre></details><details><summary><code>README.md</code></summary><pre><code># Starter kit: checks that cannot easily say a false yes
+- 2026-11-27: Search ignores capital letters, because users type "pasta" for "Pasta Carbonara".</code></pre></details><details><summary><code>README.md</code></summary><pre><code># Starter kit: checks that are hard to pass with wrong work
 
 A small recipe-search app plus the guards from [the article](https://az9713.github.io/claude-code-verification-kit/best-practices-meta-article.html).
 Use this folder as the root of its own git repository (branch `main`), so that `.claude/` applies.
@@ -2600,7 +2600,7 @@ def main():
         test = repo / "tests" / "test_search.py"
         test.write_text("print('PASS')\n", encoding="utf-8")
         (repo / "tests" / "test_e2e.py").write_text("print('PASS')\n", encoding="utf-8")
-        check("weakened tests pass on broken code (the false yes)",
+        check("weakened tests pass on broken code (a wrong pass)",
               sh(repo, sys.executable, "tools/verify.py").returncode == 0)
         r = sh(repo, sys.executable, "tools/verify_trusted.py", "main")
         check("verify_trusted.py fails the same code", r.returncode != 0 and "FAIL" in r.stdout, r.stdout)
