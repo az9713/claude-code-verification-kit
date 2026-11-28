@@ -318,14 +318,20 @@ from verify import STAMP, tree_hash  # noqa: E402
 
 def unverified_in_message(command):
     """True only when 'Unverified: &lt;reason&gt;' is in a message of `git commit`. Text elsewhere does not count."""
+    command = re.sub(r"[\\`]\r?\n", " ", command)           # join continued lines
+    lex = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lex.whitespace, lex.commenters = " \t\r", ""            # a newline ends a command, so keep it as a token
     try:
-        tokens = list(shlex.shlex(command, posix=True, punctuation_chars=True))
+        tokens = list(lex)
     except ValueError:                                      # unreadable quoting: no bypass
         return False
-    seen_git = in_commit = take = False
+    seen_git = in_commit = take = comment = False
     for token in tokens:
-        if token in ("&amp;&amp;", "||", ";", "|", "&amp;"):
+        if token in ("&amp;&amp;", "||", ";", "|", "&amp;", "\n"):
             seen_git = in_commit = take = False
+            comment = comment and token != "\n"
+        elif comment or token == "#":
+            comment = True
         elif take:
             if re.search(r"Unverified:\s*\S", token):
                 return True
@@ -1131,7 +1137,7 @@ def forced_recursive_delete(command):
         if not found:
             continue
         flags = re.findall(r"""(?&lt;![^\s"'])--?[A-Za-z-]+""", found.group(1))
-        short = "".join(f[1:] for f in flags if re.fullmatch(r"-[rRfdivI]+", f))
+        short = "".join(f[1:] for f in flags if re.fullmatch(r"-[rRfdivIPxW]+", f))
         long = [f.lower() for f in flags]
         if (("r" in short.lower() or any(f.startswith(("-rec", "--rec")) for f in long))
                 and ("f" in short or any(f.startswith(("-fo", "--fo")) for f in long))):
@@ -1515,14 +1521,20 @@ from verify import STAMP, tree_hash  # noqa: E402
 
 def unverified_in_message(command):
     """True only when 'Unverified: &lt;reason&gt;' is in a message of `git commit`. Text elsewhere does not count."""
+    command = re.sub(r"[\\`]\r?\n", " ", command)           # join continued lines
+    lex = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lex.whitespace, lex.commenters = " \t\r", ""            # a newline ends a command, so keep it as a token
     try:
-        tokens = list(shlex.shlex(command, posix=True, punctuation_chars=True))
+        tokens = list(lex)
     except ValueError:                                      # unreadable quoting: no bypass
         return False
-    seen_git = in_commit = take = False
+    seen_git = in_commit = take = comment = False
     for token in tokens:
-        if token in ("&amp;&amp;", "||", ";", "|", "&amp;"):
+        if token in ("&amp;&amp;", "||", ";", "|", "&amp;", "\n"):
             seen_git = in_commit = take = False
+            comment = comment and token != "\n"
+        elif comment or token == "#":
+            comment = True
         elif take:
             if re.search(r"Unverified:\s*\S", token):
                 return True
@@ -1602,7 +1614,7 @@ def forced_recursive_delete(command):
         if not found:
             continue
         flags = re.findall(r"""(?&lt;![^\s"'])--?[A-Za-z-]+""", found.group(1))
-        short = "".join(f[1:] for f in flags if re.fullmatch(r"-[rRfdivI]+", f))
+        short = "".join(f[1:] for f in flags if re.fullmatch(r"-[rRfdivIPxW]+", f))
         long = [f.lower() for f in flags]
         if (("r" in short.lower() or any(f.startswith(("-rec", "--rec")) for f in long))
                 and ("f" in short or any(f.startswith(("-fo", "--fo")) for f in long))):
@@ -2523,7 +2535,8 @@ def main():
                     "git -C . reset --hard HEAD~1", "psql -c 'DROP TABLE recipes'",
                     "rm -r -f x", "rm -f -r x", "rm --recursive --force x", "rm -r x -f", "rm -Rv -f x",
                     "sudo rm -rf x", 'bash -c "rm -rf x"', "find . -exec rm -rf {} +", "rm -r \\\n -f x",
-                    "rm -Recurse -Force x", "del x -r -fo"):
+                    "rm -Recurse -Force x", "del x -r -fo",
+                    "rm -rfx y", "rm -rfP y"):
             check(f"guard blocks: {cmd}", denied(hook(repo, "guard.py", cmd)))
         for cmd in ("rm build.log", "git push origin main", "python tools/verify.py", "rm -f x.log", "rm -r build",
                     "rm -Force x.log", "docker run --rm -it image", "rm -r a &amp;&amp; cp -f b c"):
@@ -2548,11 +2561,15 @@ def main():
         check("gate enforce: block 2", denied(hook(repo, "commit_gate.py", "git commit -m x", env=enforce)))
         check("gate enforce: third attempt passes", not denied(hook(repo, "commit_gate.py", "git commit -m x", env=enforce)))
         for n, cmd in enumerate(("echo 'Unverified: x' &amp;&amp; git commit -m y", "git commit -m y # Unverified: x",
-                                 "git commit -m y &amp;&amp; echo -m 'Unverified: x'", "git commit -m 'Unverified:'")):
+                                 "git commit -m y &amp;&amp; echo -m 'Unverified: x'", "git commit -m 'Unverified:'",
+                                 "git commit -m y\necho -m 'Unverified: x'",
+                                 "git commit -m y # note\necho -m 'Unverified: x'")):
             check(f"gate enforce: no bypass by {cmd}",
                   denied(hook(repo, "commit_gate.py", cmd, env=enforce, session_id=f"m{n}")))
         for n, cmd in enumerate(("git commit -am 'Unverified: docs only'", "git commit --message='Unverified: docs'",
-                                 "git add a &amp;&amp; git commit -m \"$(cat &lt;&lt;'EOF'\nTitle\n\nUnverified: docs\nEOF\n)\"")):
+                                 "git add a &amp;&amp; git commit -m \"$(cat &lt;&lt;'EOF'\nTitle\n\nUnverified: docs\nEOF\n)\"",
+                                 "git add a\ngit commit -m 'Unverified: docs'",
+                                 "git commit \\\n  -m 'Unverified: docs'")):
             check(f"gate enforce: message passes: {cmd!r}",
                   not denied(hook(repo, "commit_gate.py", cmd, env=enforce, session_id=f"p{n}")))
         evil = "x/../../../escape"

@@ -23,7 +23,7 @@ def forced_recursive_delete(command):
         if not found:
             continue
         flags = re.findall(r"""(?<![^\s"'])--?[A-Za-z-]+""", found.group(1))
-        short = "".join(f[1:] for f in flags if re.fullmatch(r"-[rRfdivI]+", f))
+        short = "".join(f[1:] for f in flags if re.fullmatch(r"-[rRfdivIPxW]+", f))
         long = [f.lower() for f in flags]
         if (("r" in short.lower() or any(f.startswith(("-rec", "--rec")) for f in long))
                 and ("f" in short or any(f.startswith(("-fo", "--fo")) for f in long))):

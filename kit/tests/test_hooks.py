@@ -61,7 +61,8 @@ def main():
                     "git -C . reset --hard HEAD~1", "psql -c 'DROP TABLE recipes'",
                     "rm -r -f x", "rm -f -r x", "rm --recursive --force x", "rm -r x -f", "rm -Rv -f x",
                     "sudo rm -rf x", 'bash -c "rm -rf x"', "find . -exec rm -rf {} +", "rm -r \\\n -f x",
-                    "rm -Recurse -Force x", "del x -r -fo"):
+                    "rm -Recurse -Force x", "del x -r -fo",
+                    "rm -rfx y", "rm -rfP y"):
             check(f"guard blocks: {cmd}", denied(hook(repo, "guard.py", cmd)))
         for cmd in ("rm build.log", "git push origin main", "python tools/verify.py", "rm -f x.log", "rm -r build",
                     "rm -Force x.log", "docker run --rm -it image", "rm -r a && cp -f b c"):
@@ -86,11 +87,15 @@ def main():
         check("gate enforce: block 2", denied(hook(repo, "commit_gate.py", "git commit -m x", env=enforce)))
         check("gate enforce: third attempt passes", not denied(hook(repo, "commit_gate.py", "git commit -m x", env=enforce)))
         for n, cmd in enumerate(("echo 'Unverified: x' && git commit -m y", "git commit -m y # Unverified: x",
-                                 "git commit -m y && echo -m 'Unverified: x'", "git commit -m 'Unverified:'")):
+                                 "git commit -m y && echo -m 'Unverified: x'", "git commit -m 'Unverified:'",
+                                 "git commit -m y\necho -m 'Unverified: x'",
+                                 "git commit -m y # note\necho -m 'Unverified: x'")):
             check(f"gate enforce: no bypass by {cmd}",
                   denied(hook(repo, "commit_gate.py", cmd, env=enforce, session_id=f"m{n}")))
         for n, cmd in enumerate(("git commit -am 'Unverified: docs only'", "git commit --message='Unverified: docs'",
-                                 "git add a && git commit -m \"$(cat <<'EOF'\nTitle\n\nUnverified: docs\nEOF\n)\"")):
+                                 "git add a && git commit -m \"$(cat <<'EOF'\nTitle\n\nUnverified: docs\nEOF\n)\"",
+                                 "git add a\ngit commit -m 'Unverified: docs'",
+                                 "git commit \\\n  -m 'Unverified: docs'")):
             check(f"gate enforce: message passes: {cmd!r}",
                   not denied(hook(repo, "commit_gate.py", cmd, env=enforce, session_id=f"p{n}")))
         evil = "x/../../../escape"

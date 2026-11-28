@@ -19,14 +19,20 @@ from verify import STAMP, tree_hash  # noqa: E402
 
 def unverified_in_message(command):
     """True only when 'Unverified: <reason>' is in a message of `git commit`. Text elsewhere does not count."""
+    command = re.sub(r"[\\`]\r?\n", " ", command)           # join continued lines
+    lex = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lex.whitespace, lex.commenters = " \t\r", ""            # a newline ends a command, so keep it as a token
     try:
-        tokens = list(shlex.shlex(command, posix=True, punctuation_chars=True))
+        tokens = list(lex)
     except ValueError:                                      # unreadable quoting: no bypass
         return False
-    seen_git = in_commit = take = False
+    seen_git = in_commit = take = comment = False
     for token in tokens:
-        if token in ("&&", "||", ";", "|", "&"):
+        if token in ("&&", "||", ";", "|", "&", "\n"):
             seen_git = in_commit = take = False
+            comment = comment and token != "\n"
+        elif comment or token == "#":
+            comment = True
         elif take:
             if re.search(r"Unverified:\s*\S", token):
                 return True
