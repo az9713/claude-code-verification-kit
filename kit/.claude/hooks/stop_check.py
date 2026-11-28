@@ -2,6 +2,7 @@
 After three failed rounds, stop and ask for a human. Exit code 2 blocks; exit code 1 does not.
 Note: onFailure has no effect on Stop, so every failure path here is explicit."""
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -20,7 +21,8 @@ def main():
             return 0                                    # nothing changed: a question costs nothing
     except (OSError, ValueError, KeyError):
         pass
-    counter = ROOT / ".claude" / f".rounds-{event.get('session_id', 'x')}"
+    session = re.sub(r"[^\w-]", "_", str(event.get("session_id", "x")))   # never a path
+    counter = ROOT / ".claude" / f".rounds-{session}"
     try:
         r = subprocess.run([sys.executable, str(ROOT / "tools" / "verify.py")], capture_output=True,
                            text=True, encoding="utf-8", errors="replace", timeout=150)

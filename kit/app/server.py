@@ -12,6 +12,7 @@ from search import search
 ROOT = Path(__file__).resolve().parent.parent
 DATA = Path(os.environ.get("RECIPES_FILE", ROOT / "data" / "recipes.json"))
 LOCK = threading.Lock()
+MAX_BODY = 10_000                      # a 200-character title fits, also when JSON escapes each character
 
 
 def load():
@@ -60,7 +61,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         try:
-            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+            length = int(self.headers.get("Content-Length", 0))
+            if not 0 <= length <= MAX_BODY:      # check BEFORE reading: a negative length reads without limit
+                return self.reply(413, {"error": "request too large"})
+            body = json.loads(self.rfile.read(length))
             title = body["title"].strip()
             if not 0 < len(title) <= 200:
                 raise ValueError

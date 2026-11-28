@@ -7,14 +7,28 @@ import sys
 from pathlib import Path
 
 DESTRUCTIVE = [
-    (r"\brm\s+(-\w*\s+)*-\w*([rR]\w*f|f\w*[rR])", "recursive forced delete"),
-    (r"(?i)\bremove-item\b(?=.*-recurse)(?=.*-force)", "recursive forced delete"),
     (r"\bgit\s+(\S+\s+)*push\s+(.*\s)?(--force\b|-f\b)", "force push"),
     (r"\bgit\s+(\S+\s+)*reset\s+--hard\b", "git reset --hard"),
     (r"(?i)\bdrop\s+(table|database)\b", "drop table or database"),
 ]
 SECRETS = [r"AKIA[0-9A-Z]{16}", r"sk-ant-[A-Za-z0-9_\-]{20,}", r"gh[pousr]_[A-Za-z0-9]{36,}",
            r"-----BEGIN [A-Z ]*PRIVATE KEY-----"]
+
+
+def forced_recursive_delete(command):
+    """rm and its PowerShell aliases with a recursive flag AND a force flag, in any order or spelling."""
+    command = re.sub(r"[\\`]\r?\n", " ", command)                     # join continued lines
+    for part in re.split(r"&&|[;|\n]", command):
+        found = re.search(r"(?i)(?<![\w-])(?:rm|ri|del|rd|rmdir|erase|remove-item)(?![\w-])(.*)", part)
+        if not found:
+            continue
+        flags = re.findall(r"""(?<![^\s"'])--?[A-Za-z-]+""", found.group(1))
+        short = "".join(f[1:] for f in flags if re.fullmatch(r"-[rRfdivI]+", f))
+        long = [f.lower() for f in flags]
+        if (("r" in short.lower() or any(f.startswith(("-rec", "--rec")) for f in long))
+                and ("f" in short or any(f.startswith(("-fo", "--fo")) for f in long))):
+            return True
+    return False
 
 
 def deny(reason):
@@ -26,6 +40,8 @@ def deny(reason):
 def main():
     event = json.load(sys.stdin)
     command = event.get("tool_input", {}).get("command", "")
+    if forced_recursive_delete(command):
+        deny("Blocked by guard.py: recursive forced delete. Ask the human to run this command.")
     for pattern, name in DESTRUCTIVE:
         if re.search(pattern, command):
             deny(f"Blocked by guard.py: {name}. Ask the human to run this command.")

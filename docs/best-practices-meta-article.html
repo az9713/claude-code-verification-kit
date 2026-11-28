@@ -162,6 +162,7 @@ description: Prove that a change works by running the real recipe app. Use after
 After three failed rounds, stop and ask for a human. Exit code 2 blocks; exit code 1 does not.
 Note: onFailure has no effect on Stop, so every failure path here is explicit."""
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -180,7 +181,8 @@ def main():
             return 0                                    # nothing changed: a question costs nothing
     except (OSError, ValueError, KeyError):
         pass
-    counter = ROOT / ".claude" / f".rounds-{event.get('session_id', 'x')}"
+    session = re.sub(r"[^\w-]", "_", str(event.get("session_id", "x")))   # never a path
+    counter = ROOT / ".claude" / f".rounds-{session}"
     try:
         r = subprocess.run([sys.executable, str(ROOT / "tools" / "verify.py")], capture_output=True,
                            text=True, encoding="utf-8", errors="replace", timeout=150)
@@ -298,11 +300,13 @@ if __name__ == "__main__":
 <pre><code>"""PreToolUse commit gate. Was this exact code verified by tools/verify.py?
 Mode: env VERIFY_GATE_MODE = off | observe (default) | enforce.
 observe: log what enforce would block. enforce: block, but
-  - allow a commit whose message contains "Unverified: &lt;reason&gt;",
+  - allow a commit whose -m / --message text contains "Unverified: &lt;reason&gt;"
+    (a message from -F or from an editor is not read),
   - allow the third attempt in a session, so that Claude cannot get stuck."""
 import json
 import os
 import re
+import shlex
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -310,6 +314,31 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 from verify import STAMP, tree_hash  # noqa: E402
+
+
+def unverified_in_message(command):
+    """True only when 'Unverified: &lt;reason&gt;' is in a message of `git commit`. Text elsewhere does not count."""
+    try:
+        tokens = list(shlex.shlex(command, posix=True, punctuation_chars=True))
+    except ValueError:                                      # unreadable quoting: no bypass
+        return False
+    seen_git = in_commit = take = False
+    for token in tokens:
+        if token in ("&amp;&amp;", "||", ";", "|", "&amp;"):
+            seen_git = in_commit = take = False
+        elif take:
+            if re.search(r"Unverified:\s*\S", token):
+                return True
+            take = False
+        elif in_commit:
+            if token == "--message" or re.fullmatch(r"-[a-zA-Z]*m", token):
+                take = True
+            elif re.match(r"(?s)(--message=|-m).*Unverified:\s*\S", token):
+                return True
+        else:
+            seen_git = seen_git or token == "git"
+            in_commit = seen_git and token == "commit"
+    return False
 
 
 def main():
@@ -326,9 +355,10 @@ def main():
     with open(ROOT / ".claude" / "gate.log", "a", encoding="utf-8") as log:   # query this for "none"
         log.write(json.dumps({"time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                               "mode": mode, "verified": how, "would_block": not verified}) + "\n")
-    if verified or mode != "enforce" or "Unverified:" in command:
+    if verified or mode != "enforce" or unverified_in_message(command):
         return
-    counter = ROOT / ".claude" / f".gate-{event.get('session_id', 'x')}"
+    session = re.sub(r"[^\w-]", "_", str(event.get("session_id", "x")))   # never a path
+    counter = ROOT / ".claude" / f".gate-{session}"
     blocks = int(counter.read_text()) if counter.exists() else 0
     if blocks &gt;= 2:
         return
@@ -336,7 +366,7 @@ def main():
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse", "permissionDecision": "deny",
         "permissionDecisionReason": "This code state is not verified. Run `python tools/verify.py`, then commit. "
-                                    "If verification is not possible, add 'Unverified: &lt;reason&gt;' to the message."}}))
+                                    "If verification is not possible, add 'Unverified: &lt;reason&gt;' to the -m message."}}))
 
 
 if __name__ == "__main__":
@@ -1085,14 +1115,28 @@ import sys
 from pathlib import Path
 
 DESTRUCTIVE = [
-    (r"\brm\s+(-\w*\s+)*-\w*([rR]\w*f|f\w*[rR])", "recursive forced delete"),
-    (r"(?i)\bremove-item\b(?=.*-recurse)(?=.*-force)", "recursive forced delete"),
     (r"\bgit\s+(\S+\s+)*push\s+(.*\s)?(--force\b|-f\b)", "force push"),
     (r"\bgit\s+(\S+\s+)*reset\s+--hard\b", "git reset --hard"),
     (r"(?i)\bdrop\s+(table|database)\b", "drop table or database"),
 ]
 SECRETS = [r"AKIA[0-9A-Z]{16}", r"sk-ant-[A-Za-z0-9_\-]{20,}", r"gh[pousr]_[A-Za-z0-9]{36,}",
            r"-----BEGIN [A-Z ]*PRIVATE KEY-----"]
+
+
+def forced_recursive_delete(command):
+    """rm and its PowerShell aliases with a recursive flag AND a force flag, in any order or spelling."""
+    command = re.sub(r"[\\`]\r?\n", " ", command)                     # join continued lines
+    for part in re.split(r"&amp;&amp;|[;|\n]", command):
+        found = re.search(r"(?i)(?&lt;![\w-])(?:rm|ri|del|rd|rmdir|erase|remove-item)(?![\w-])(.*)", part)
+        if not found:
+            continue
+        flags = re.findall(r"""(?&lt;![^\s"'])--?[A-Za-z-]+""", found.group(1))
+        short = "".join(f[1:] for f in flags if re.fullmatch(r"-[rRfdivI]+", f))
+        long = [f.lower() for f in flags]
+        if (("r" in short.lower() or any(f.startswith(("-rec", "--rec")) for f in long))
+                and ("f" in short or any(f.startswith(("-fo", "--fo")) for f in long))):
+            return True
+    return False
 
 
 def deny(reason):
@@ -1104,6 +1148,8 @@ def deny(reason):
 def main():
     event = json.load(sys.stdin)
     command = event.get("tool_input", {}).get("command", "")
+    if forced_recursive_delete(command):
+        deny("Blocked by guard.py: recursive forced delete. Ask the human to run this command.")
     for pattern, name in DESTRUCTIVE:
         if re.search(pattern, command):
             deny(f"Blocked by guard.py: {name}. Ask the human to run this command.")
@@ -1420,11 +1466,12 @@ CAUGHT  ack before write     tools/chaos.py         INVARIANT 2 acknowledged_but
 <tr><td><code>sabotage.py</code></td><td>Ran</td><td>6/6 broken versions caught</td></tr>
 <tr><td><code>chaos.py</code></td><td>Ran</td><td>Invariants held; planted bug lost 150 writes</td></tr>
 <tr><td><code>shadow.py</code></td><td>Ran</td><td>56.1%, then 76.0% after one repair, then 100% of 20,000</td></tr>
-<tr><td><code>test_hooks.py</code> (guard, gate, stop, config, trusted check, checklist)</td><td>Ran</td><td>All checks passed; hooks receive simulated event JSON</td></tr>
+<tr><td><code>test_hooks.py</code> (guard, gate, stop, config, trusted check, checklist, server size limit)</td><td>Ran</td><td>All checks passed; hooks receive simulated event JSON</td></tr>
 <tr><td>Deny rules and guard hook in live <code>claude -p</code> sessions</td><td>Ran</td><td>Read and Edit blocked; force push blocked; Python read of <code>.env</code> not blocked</td></tr>
 <tr><td>Live feature and commit with the <code>verify</code> skill, gate in enforce mode</td><td>Ran once</td><td>Skill used; commit stamped <code>verify.py</code></td></tr>
 <tr><td>Grader eval: Haiku rubric A and B, Sonnet rubric A</td><td>Ran once each</td><td>12/12, kappa 1.00; saturated; one author's labels</td></tr>
 <tr><td>Stop hook inside a live session</td><td>Observed once</td><td>Claude was denied <code>verify.py</code>, yet the verification stamp appeared at the end of the run. Only the Stop hook could write it.</td></tr>
+<tr><td>Security fix after the first publication: delete forms, the <code>Unverified:</code> bypass, <code>session_id</code> in file paths, request size limit</td><td>Ran</td><td>An automated review found the four issues. The new tests fail on the old code and pass now. The live <code>claude -p</code> sessions above used the old code. The guard still does not stop <code>find -delete</code> or a script that deletes files.</td></tr>
 <tr><td>ConfigChange event inside a live session</td><td>Not run</td><td>Tested with simulated input only</td></tr>
 <tr><td>WSL2 sandbox, managed settings, approvals file, <code>chaos-loop</code> and <code>migrate</code> skills, <code>refuter</code> agent, <code>/ship</code>, <code>/goal</code></td><td>Not run</td><td>Checked against documentation where it exists</td></tr>
 <tr><td>SDK grader, Hypothesis snippet, multi-turn simulator, output-side shadow sketch</td><td>Not run</td><td>Illustrations</td></tr>
@@ -1450,11 +1497,13 @@ For a rule: show a correct change that the rule would flag, or show that a diff 
 Answer with: VERDICT: HOLDS or REFUTED. Then the evidence as file:line. Do not edit files.</code></pre></details><details><summary><code>.claude/hooks/commit_gate.py</code></summary><pre><code>"""PreToolUse commit gate. Was this exact code verified by tools/verify.py?
 Mode: env VERIFY_GATE_MODE = off | observe (default) | enforce.
 observe: log what enforce would block. enforce: block, but
-  - allow a commit whose message contains "Unverified: &lt;reason&gt;",
+  - allow a commit whose -m / --message text contains "Unverified: &lt;reason&gt;"
+    (a message from -F or from an editor is not read),
   - allow the third attempt in a session, so that Claude cannot get stuck."""
 import json
 import os
 import re
+import shlex
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1462,6 +1511,31 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 from verify import STAMP, tree_hash  # noqa: E402
+
+
+def unverified_in_message(command):
+    """True only when 'Unverified: &lt;reason&gt;' is in a message of `git commit`. Text elsewhere does not count."""
+    try:
+        tokens = list(shlex.shlex(command, posix=True, punctuation_chars=True))
+    except ValueError:                                      # unreadable quoting: no bypass
+        return False
+    seen_git = in_commit = take = False
+    for token in tokens:
+        if token in ("&amp;&amp;", "||", ";", "|", "&amp;"):
+            seen_git = in_commit = take = False
+        elif take:
+            if re.search(r"Unverified:\s*\S", token):
+                return True
+            take = False
+        elif in_commit:
+            if token == "--message" or re.fullmatch(r"-[a-zA-Z]*m", token):
+                take = True
+            elif re.match(r"(?s)(--message=|-m).*Unverified:\s*\S", token):
+                return True
+        else:
+            seen_git = seen_git or token == "git"
+            in_commit = seen_git and token == "commit"
+    return False
 
 
 def main():
@@ -1478,9 +1552,10 @@ def main():
     with open(ROOT / ".claude" / "gate.log", "a", encoding="utf-8") as log:   # query this for "none"
         log.write(json.dumps({"time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                               "mode": mode, "verified": how, "would_block": not verified}) + "\n")
-    if verified or mode != "enforce" or "Unverified:" in command:
+    if verified or mode != "enforce" or unverified_in_message(command):
         return
-    counter = ROOT / ".claude" / f".gate-{event.get('session_id', 'x')}"
+    session = re.sub(r"[^\w-]", "_", str(event.get("session_id", "x")))   # never a path
+    counter = ROOT / ".claude" / f".gate-{session}"
     blocks = int(counter.read_text()) if counter.exists() else 0
     if blocks &gt;= 2:
         return
@@ -1488,7 +1563,7 @@ def main():
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse", "permissionDecision": "deny",
         "permissionDecisionReason": "This code state is not verified. Run `python tools/verify.py`, then commit. "
-                                    "If verification is not possible, add 'Unverified: &lt;reason&gt;' to the message."}}))
+                                    "If verification is not possible, add 'Unverified: &lt;reason&gt;' to the -m message."}}))
 
 
 if __name__ == "__main__":
@@ -1511,14 +1586,28 @@ import sys
 from pathlib import Path
 
 DESTRUCTIVE = [
-    (r"\brm\s+(-\w*\s+)*-\w*([rR]\w*f|f\w*[rR])", "recursive forced delete"),
-    (r"(?i)\bremove-item\b(?=.*-recurse)(?=.*-force)", "recursive forced delete"),
     (r"\bgit\s+(\S+\s+)*push\s+(.*\s)?(--force\b|-f\b)", "force push"),
     (r"\bgit\s+(\S+\s+)*reset\s+--hard\b", "git reset --hard"),
     (r"(?i)\bdrop\s+(table|database)\b", "drop table or database"),
 ]
 SECRETS = [r"AKIA[0-9A-Z]{16}", r"sk-ant-[A-Za-z0-9_\-]{20,}", r"gh[pousr]_[A-Za-z0-9]{36,}",
            r"-----BEGIN [A-Z ]*PRIVATE KEY-----"]
+
+
+def forced_recursive_delete(command):
+    """rm and its PowerShell aliases with a recursive flag AND a force flag, in any order or spelling."""
+    command = re.sub(r"[\\`]\r?\n", " ", command)                     # join continued lines
+    for part in re.split(r"&amp;&amp;|[;|\n]", command):
+        found = re.search(r"(?i)(?&lt;![\w-])(?:rm|ri|del|rd|rmdir|erase|remove-item)(?![\w-])(.*)", part)
+        if not found:
+            continue
+        flags = re.findall(r"""(?&lt;![^\s"'])--?[A-Za-z-]+""", found.group(1))
+        short = "".join(f[1:] for f in flags if re.fullmatch(r"-[rRfdivI]+", f))
+        long = [f.lower() for f in flags]
+        if (("r" in short.lower() or any(f.startswith(("-rec", "--rec")) for f in long))
+                and ("f" in short or any(f.startswith(("-fo", "--fo")) for f in long))):
+            return True
+    return False
 
 
 def deny(reason):
@@ -1530,6 +1619,8 @@ def deny(reason):
 def main():
     event = json.load(sys.stdin)
     command = event.get("tool_input", {}).get("command", "")
+    if forced_recursive_delete(command):
+        deny("Blocked by guard.py: recursive forced delete. Ask the human to run this command.")
     for pattern, name in DESTRUCTIVE:
         if re.search(pattern, command):
             deny(f"Blocked by guard.py: {name}. Ask the human to run this command.")
@@ -1555,6 +1646,7 @@ if __name__ == "__main__":
 After three failed rounds, stop and ask for a human. Exit code 2 blocks; exit code 1 does not.
 Note: onFailure has no effect on Stop, so every failure path here is explicit."""
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -1573,7 +1665,8 @@ def main():
             return 0                                    # nothing changed: a question costs nothing
     except (OSError, ValueError, KeyError):
         pass
-    counter = ROOT / ".claude" / f".rounds-{event.get('session_id', 'x')}"
+    session = re.sub(r"[^\w-]", "_", str(event.get("session_id", "x")))   # never a path
+    counter = ROOT / ".claude" / f".rounds-{session}"
     try:
         r = subprocess.run([sys.executable, str(ROOT / "tools" / "verify.py")], capture_output=True,
                            text=True, encoding="utf-8", errors="replace", timeout=150)
@@ -1874,6 +1967,7 @@ from search import search
 ROOT = Path(__file__).resolve().parent.parent
 DATA = Path(os.environ.get("RECIPES_FILE", ROOT / "data" / "recipes.json"))
 LOCK = threading.Lock()
+MAX_BODY = 10_000                      # a 200-character title fits, also when JSON escapes each character
 
 
 def load():
@@ -1922,7 +2016,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         try:
-            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+            length = int(self.headers.get("Content-Length", 0))
+            if not 0 &lt;= length &lt;= MAX_BODY:      # check BEFORE reading: a negative length reads without limit
+                return self.reply(413, {"error": "request too large"})
+            body = json.loads(self.rfile.read(length))
             title = body["title"].strip()
             if not 0 &lt; len(title) &lt;= 200:
                 raise ValueError
@@ -2365,6 +2462,7 @@ def main(screenshot=None):
 if __name__ == "__main__":
     main(*sys.argv[1:])</code></pre></details><details><summary><code>tests/test_hooks.py</code></summary><pre><code>"""Check the guards: each hook and the trusted check must FAIL on bad input and pass on good input.
 Works on a temporary copy with its own git repository. Usage: python tests/test_hooks.py"""
+import http.client
 import json
 import os
 import shutil
@@ -2374,6 +2472,8 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+from appserver import running  # noqa: E402
 
 
 def sh(cwd, *cmd, stdin=None, env=None):
@@ -2396,6 +2496,20 @@ def check(label, condition, detail=""):
         sys.exit(f"{label}\n{detail}")
 
 
+def post_status(url, length):
+    """Send only the headers. A server that waits for the body fails the check with a timeout."""
+    conn = http.client.HTTPConnection(url.split("//")[1], timeout=5)
+    try:
+        conn.putrequest("POST", "/api/recipes")
+        conn.putheader("Content-Length", str(length))
+        conn.endheaders()
+        return conn.getresponse().status
+    except TimeoutError:
+        return "timeout"
+    finally:
+        conn.close()
+
+
 def main():
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         repo = Path(tmp) / "repo"
@@ -2406,9 +2520,13 @@ def main():
             sh(repo, "git", *cmd)
 
         for cmd in ("rm -rf build", "rm -fr /", "Remove-Item x -Recurse -Force", "git push origin main --force",
-                    "git -C . reset --hard HEAD~1", "psql -c 'DROP TABLE recipes'"):
+                    "git -C . reset --hard HEAD~1", "psql -c 'DROP TABLE recipes'",
+                    "rm -r -f x", "rm -f -r x", "rm --recursive --force x", "rm -r x -f", "rm -Rv -f x",
+                    "sudo rm -rf x", 'bash -c "rm -rf x"', "find . -exec rm -rf {} +", "rm -r \\\n -f x",
+                    "rm -Recurse -Force x", "del x -r -fo"):
             check(f"guard blocks: {cmd}", denied(hook(repo, "guard.py", cmd)))
-        for cmd in ("rm build.log", "git push origin main", "python tools/verify.py"):
+        for cmd in ("rm build.log", "git push origin main", "python tools/verify.py", "rm -f x.log", "rm -r build",
+                    "rm -Force x.log", "docker run --rm -it image", "rm -r a &amp;&amp; cp -f b c"):
             check(f"guard allows: {cmd}", not denied(hook(repo, "guard.py", cmd)))
 
         fake = "AKIA" + "ABCDEFGHIJKLMNOP"                       # built here, so no key-like text is stored
@@ -2429,6 +2547,19 @@ def main():
               not denied(hook(repo, "commit_gate.py", "git commit -m 'x Unverified: docs'", env=enforce)))
         check("gate enforce: block 2", denied(hook(repo, "commit_gate.py", "git commit -m x", env=enforce)))
         check("gate enforce: third attempt passes", not denied(hook(repo, "commit_gate.py", "git commit -m x", env=enforce)))
+        for n, cmd in enumerate(("echo 'Unverified: x' &amp;&amp; git commit -m y", "git commit -m y # Unverified: x",
+                                 "git commit -m y &amp;&amp; echo -m 'Unverified: x'", "git commit -m 'Unverified:'")):
+            check(f"gate enforce: no bypass by {cmd}",
+                  denied(hook(repo, "commit_gate.py", cmd, env=enforce, session_id=f"m{n}")))
+        for n, cmd in enumerate(("git commit -am 'Unverified: docs only'", "git commit --message='Unverified: docs'",
+                                 "git add a &amp;&amp; git commit -m \"$(cat &lt;&lt;'EOF'\nTitle\n\nUnverified: docs\nEOF\n)\"")):
+            check(f"gate enforce: message passes: {cmd!r}",
+                  not denied(hook(repo, "commit_gate.py", cmd, env=enforce, session_id=f"p{n}")))
+        evil = "x/../../../escape"
+        (repo / ".claude" / ".gate-x").mkdir()            # makes the unfiltered path resolve on every system
+        hook(repo, "commit_gate.py", "git commit -m x", env=enforce, session_id=evil)
+        check("gate: session_id cannot leave .claude", not list(Path(tmp).rglob("escape"))
+              and len(list((repo / ".claude").glob(".gate-*escape"))) == 1)
         r = sh(repo, sys.executable, "tools/verify.py")
         check("verify.py passes on good code", r.returncode == 0, r.stdout)
         check("gate enforce: verified code passes",
@@ -2441,6 +2572,10 @@ def main():
         for n in (1, 2, 3):
             r = hook(repo, "stop_check.py")
             check(f"stop: broken code blocks, round {n}", r.returncode == 2 and f"round {n} of 3" in r.stderr, r.stderr)
+        (repo / ".claude" / ".rounds-x").mkdir()
+        hook(repo, "stop_check.py", session_id=evil)
+        check("stop: session_id cannot leave .claude", not list(Path(tmp).rglob("escape"))
+              and len(list((repo / ".claude").glob(".rounds-*escape"))) == 1)
         r = hook(repo, "stop_check.py")
         check("stop: after 3 rounds hands over to a human", r.returncode == 0 and "human must look" in r.stdout, r.stdout)
 
@@ -2457,6 +2592,10 @@ def main():
         check("config change is rejected", json.loads(r.stdout)["decision"] == "block")
         r = sh(repo, sys.executable, "tools/checklist.py", "-", stdin="app/index.html\n")
         check("checklist picks only matching items", r.stdout.startswith("2 of 4 items"), r.stdout)
+    with running() as url:                                   # these requests are refused, so no data changes
+        for length in (10_000_000, -1):
+            got = post_status(url, length)
+            check(f"server refuses Content-Length {length}", got == 413, got)
     print("ALL GUARD CHECKS PASSED")
 
 
